@@ -9,6 +9,7 @@ const ALLOWED = process.env.SPECILLUM_ALLOWED_DOMAINS?.split(",").map((d) => d.t
 export function onSite(url: string, site: string): boolean {
   try {
     const { protocol, hostname } = new URL(url);
+    site = site.toLowerCase();
     return (protocol === "https:" || protocol === "http:") && (hostname === site || hostname.endsWith(`.${site}`));
   } catch {
     return false;

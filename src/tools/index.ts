@@ -29,7 +29,7 @@ const BY_NAME_ONLY = new Set(["storage"]);
 // SPECILLUM_TOOLS lists the groups to add to core. Unset means all but those above.
 export function registerTools(server: McpServer, session: Session): void {
   const chosen = process.env.SPECILLUM_TOOLS?.split(",").map((g) => g.trim()).filter(Boolean) ?? Object.keys(GROUPS).filter((g) => !BY_NAME_ONLY.has(g));
-  const unknown = chosen.filter((g) => !GROUPS[g]);
+  const unknown = chosen.filter((g) => !Object.hasOwn(GROUPS, g));
   if (unknown.length) throw new Error(`SPECILLUM_TOOLS has unknown groups: ${unknown.join(", ")}. Groups: ${Object.keys(GROUPS).join(", ")}`);
   for (const group of new Set(["core", ...chosen])) {
     for (const register of GROUPS[group]!) register(server, session);

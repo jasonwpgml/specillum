@@ -16,6 +16,7 @@ export class Session {
   readonly pages = new PageView();
   private browser: Browser | undefined;
   private pod: Pod | undefined;
+  private opening?: Promise<Pod>;
   private readonly label = process.env.SPECILLUM_POD;
   private readonly mode = (process.env.SPECILLUM_POD_WINDOW ?? "visible") as PodWindow;
 
@@ -29,13 +30,19 @@ export class Session {
   // If the station was closed, the next call starts it again with a new pod.
   async getPod(): Promise<Pod> {
     if (this.pod && this.browser?.isConnected()) return this.pod;
-    this.browser = await connectStation();
-    this.browser.on("disconnected", () => {
+    return this.opening ??= this.openPod().finally(() => { this.opening = undefined; });
+  }
+
+  private async openPod(): Promise<Pod> {
+    const browser = await connectStation();
+    this.browser = browser;
+    browser.on("disconnected", () => {
+      if (this.browser !== browser) return;
       this.browser = undefined;
       this.pod = undefined;
     });
     const client = this.server.server.getClientVersion()?.name ?? "agent";
-    this.pod = await Pod.launch(this.browser, this.label ?? `${client}-${Math.random().toString(36).slice(2, 6)}`, this.mode);
+    this.pod = await Pod.launch(browser, this.label ?? `${client}-${Math.random().toString(36).slice(2, 6)}`, this.mode);
     return this.pod;
   }
 
@@ -63,6 +70,7 @@ export class Session {
   }
 
   async close(): Promise<void> {
+    await this.opening?.catch(() => {});
     await this.pod?.close();
   }
 }

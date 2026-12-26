@@ -27,9 +27,10 @@ export function redactString(s: string): string {
 
 export function redactValue(value: unknown, depth = 0): unknown {
   if (typeof value === "string") return redactString(value);
-  if (value === null || typeof value !== "object" || depth > 60) return value;
+  if (value === null || typeof value !== "object") return value;
+  if (depth > 60) return MASK;
   if (Array.isArray(value)) return value.map((v) => redactValue(v, depth + 1));
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(null);
   for (const [k, v] of Object.entries(value)) {
     out[k] = isSecretKey(k) && v !== null && v !== "" && typeof v !== "boolean" ? MASK : redactValue(v, depth + 1);
   }
@@ -40,7 +41,16 @@ export function redactValue(value: unknown, depth = 0): unknown {
 export function redactUrl(url: string): string {
   try {
     const u = new URL(url);
-    for (const key of [...u.searchParams.keys()]) if (isSecretKey(key)) u.searchParams.set(key, MASK);
+    if (u.password) u.password = MASK;
+    if (u.username) u.username = MASK;
+    const params = new URLSearchParams();
+    let changed = false;
+    for (const [key, value] of u.searchParams) {
+      const safe = isSecretKey(key) ? MASK : redactString(value);
+      changed ||= safe !== value;
+      params.append(key, safe);
+    }
+    if (changed) u.search = params.toString();
     return redactString(u.toString().replaceAll(encodeURIComponent(MASK), MASK));
   } catch {
     return redactString(url);
@@ -53,7 +63,7 @@ export function pick(value: unknown, path?: string): unknown {
   let cur = value;
   for (const part of path.replace(/\[(\d+)\]/g, ".$1").split(".").filter(Boolean)) {
     if (cur === null || typeof cur !== "object") throw new Error(`Path "${path}" stops at "${part}": not an object or array.`);
-    cur = (cur as Record<string, unknown>)[part];
+    cur = Object.hasOwn(cur, part) ? (cur as Record<string, unknown>)[part] : undefined;
     if (cur === undefined) throw new Error(`Path "${path}": "${part}" not found.`);
   }
   return cur;
@@ -75,7 +85,7 @@ export function render(value: unknown, maxChars: number): string {
   return `${json.slice(0, maxChars)}\n… (${json.length - maxChars} more chars; narrow it with path or raise maxChars)`;
 }
 
-export const isJsonType = (contentType: string) => /[/+]json\b|^text\/json/i.test(contentType);
+export const isJsonType = (contentType: string) => /^[^\s/;]+\/(?:[^\s/;]+\+)?json$/i.test(contentType.split(";", 1)[0]!.trim());
 
 // Runs inside the page. Returns every embedded JSON block the page carries:
 // JSON-LD, framework state like __NEXT_DATA__, and other JSON script tags.
@@ -90,7 +100,8 @@ export function embeddedDataInPage(): { kind: string; text: string }[] {
   for (const key of ["__NUXT__", "__APOLLO_STATE__", "__INITIAL_STATE__", "__PRELOADED_STATE__"]) {
     if (w[key] === undefined) continue;
     try {
-      out.push({ kind: `window.${key}`, text: JSON.stringify(w[key]) });
+      const text = JSON.stringify(w[key]);
+      if (text !== undefined) out.push({ kind: `window.${key}`, text });
     } catch {
       // Not serializable (cycles, functions); skip it.
     }

@@ -78,20 +78,22 @@ export function saveRecipe(recipe: Recipe): void {
 
 export function loadRecipe(name: string): Recipe {
   const file = fileOf(name);
-  let raw: string;
+  let raw: Buffer;
   try {
-    raw = readFileSync(file, "utf8");
-  } catch {
+    raw = readFileSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     throw new Error(`No recipe named ${name}. Use recipe with action list.`);
   }
-  return recipeSchema.parse(JSON.parse(raw));
+  return recipeSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)));
 }
 
 export function listRecipes(): Recipe[] {
   let files: string[];
   try {
     files = readdirSync(recipesDir());
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     return [];
   }
   return files.filter((f) => f.endsWith(".json")).map((f) => loadRecipe(f.slice(0, -5)));

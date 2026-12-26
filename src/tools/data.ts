@@ -75,7 +75,7 @@ export const registerDataTools: Register = (server, session) => {
       const p = await session.page();
       const blocks = (await p.evaluate(embeddedDataInPage)).map((b) => {
         try {
-          return { kind: b.kind, chars: b.text.length, json: JSON.parse(b.text) as unknown };
+          return { kind: b.kind, chars: b.text.length, json: JSON.parse(b.text.replace(/^\uFEFF/, "")) as unknown };
         } catch {
           return { kind: b.kind, chars: b.text.length, json: undefined };
         }

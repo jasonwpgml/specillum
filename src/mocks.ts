@@ -21,19 +21,31 @@ export class MockList {
   async attach(page: Page): Promise<void> {
     if (!this.entries.length || this.attached.has(page)) return;
     this.attached.add(page);
-    await page.route("**/*", this.handler);
+    try {
+      await page.route("**/*", this.handler);
+    } catch (err) {
+      this.attached.delete(page);
+      throw err;
+    }
   }
 
   async add(mock: Mock, pages: Page[]): Promise<void> {
     this.entries.push(mock);
-    await Promise.all(pages.map((p) => this.attach(p)));
+    try {
+      await Promise.all(pages.map((p) => this.attach(p)));
+    } catch (err) {
+      const index = this.entries.lastIndexOf(mock);
+      if (index >= 0) this.entries.splice(index, 1);
+      if (!this.entries.length) await this.clear(pages);
+      throw err;
+    }
   }
 
   async clear(pages: Page[]): Promise<void> {
     this.entries.length = 0;
     await Promise.all(
       pages.map(async (p) => {
-        this.attached.delete(p);
+        if (!this.attached.delete(p)) return;
         await p.unroute("**/*", this.handler).catch(() => {});
       }),
     );

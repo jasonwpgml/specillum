@@ -18,9 +18,10 @@ export class PageView {
   private readonly seen = new WeakMap<Page, { doc: string; maxElements: number; meta: string; lines: Map<string, string> }>();
 
   async locate(p: Page, ref: string): Promise<Locator> {
-    const m = /^f(\d+)e\d+$/.exec(ref);
-    const index = m ? Number(m[1]) : 0;
-    const frame = m ? this.frames[index] : p.mainFrame();
+    const m = /^(?:f([1-9]\d*))?e[1-9]\d*$/.exec(ref);
+    if (!m) throw new Error(`Invalid ref ${ref}. Call snapshot again.`);
+    const index = Number(m[1] ?? 0);
+    const frame = index ? this.frames[index] : p.mainFrame();
     if (!frame || frame.isDetached() || frame.page() !== p) {
       if (frame?.isDetached()) this.frames[index] = undefined;
       throw new Error(`Ref ${ref} belongs to a frame that is gone. Call snapshot again.`);
@@ -60,7 +61,7 @@ export class PageView {
     for (const found of subs) {
       if (!found || found.sub.lines.length === 0) continue;
       const { index, frame, sub } = found;
-      const budget = maxElements - lines.length;
+      const budget = maxElements - items.length;
       hidden += sub.hidden + Math.max(0, sub.lines.length - Math.max(0, budget));
       if (budget <= 0) continue;
       lines.push(`-- iframe f${index}: ${frame.url().slice(0, 100)}`, ...sub.lines.slice(0, budget));

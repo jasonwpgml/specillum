@@ -1,12 +1,14 @@
 // The station is the one real Chrome that every pod shares. It runs with a
 // dedicated profile, so logins made there are live for every agent.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 
 export const port = Number(process.env.SPECILLUM_PORT ?? 9333);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("SPECILLUM_PORT must be an integer from 1 to 65535.");
 
 // No windows at all. Nobody can log in or take over, so this suits sites already
 // logged in, and tests.
@@ -85,14 +87,14 @@ export async function ensureStation(): Promise<void> {
     // A stale lock from a launch that died; take it over.
   }
   try {
-    launchChrome(dir);
+    await launchChrome(dir);
     await waitUntilUp();
   } finally {
     rmSync(lock, { force: true });
   }
 }
 
-function launchChrome(dir: string): void {
+async function launchChrome(dir: string): Promise<void> {
   const child = spawn(
     findChrome(),
     [
@@ -110,6 +112,7 @@ function launchChrome(dir: string): void {
     ],
     { detached: true, stdio: "ignore" },
   );
+  await once(child, "spawn");
   child.unref();
 }
 

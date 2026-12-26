@@ -26,7 +26,7 @@ const readWeb = (p: Page, kind: Web) =>
 function webLine(kind: Web, key: string, raw: string): string {
   let parsed: unknown = raw;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
   } catch {
     // Plain text, masked as it is.
   }

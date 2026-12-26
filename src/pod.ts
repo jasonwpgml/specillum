@@ -67,7 +67,10 @@ export class Pod {
         targetId = r.targetId;
         // The page event may have fired before targetId was known.
         for (const page of this.context.pages()) void onPage(page);
-      }, reject);
+      }, (err) => {
+        this.context.off("page", onPage);
+        reject(err);
+      });
     });
     const page = this.adopt(await waitForPage);
     await this.sessions.get(page);
@@ -235,11 +238,13 @@ export class Pod {
     if (!session) return page.screenshot({ type: "jpeg", quality: 70, fullPage });
     const ack = ({ sessionId }: { sessionId: number }) => void session.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
     session.on("Page.screencastFrame", ack);
-    await session.send("Page.startScreencast", { format: "jpeg", maxWidth: 64, maxHeight: 64 });
+    let started = false;
     try {
+      await session.send("Page.startScreencast", { format: "jpeg", maxWidth: 64, maxHeight: 64 });
+      started = true;
       return await page.screenshot({ type: "jpeg", quality: 70, fullPage });
     } finally {
-      await session.send("Page.stopScreencast").catch(() => {});
+      if (started) await session.send("Page.stopScreencast").catch(() => {});
       session.off("Page.screencastFrame", ack);
     }
   }

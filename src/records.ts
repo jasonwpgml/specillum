@@ -32,13 +32,16 @@ export class NetworkLog {
     const entry: Captured = { id: this.nextId++, page, method: req.method(), url: req.url(), status: res.status(), contentType };
     if (!isJsonType(contentType)) entry.skipped = "not JSON";
     else {
-      const body = await res.text().catch(() => undefined);
-      if (body === undefined) entry.skipped = "body unavailable";
-      else if (body.length > MAX_BODY) entry.skipped = `too large (${body.length} chars)`;
+      const bytes = await res.body().catch(() => undefined);
+      if (bytes === undefined) entry.skipped = "body unavailable";
       else {
         try {
-          entry.json = JSON.parse(body);
-          entry.chars = body.length;
+          const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          if (body.length > MAX_BODY) entry.skipped = `too large (${body.length} chars)`;
+          else {
+            entry.json = JSON.parse(body);
+            entry.chars = body.length;
+          }
         } catch {
           entry.skipped = "invalid JSON";
         }

@@ -101,7 +101,9 @@ export function snapshotInPage(args: { maxElements: number; refAttr: string; pre
   const taken = new Set<string>();
   for (const el of picked) {
     const kept = el.getAttribute(refAttr);
-    const ref = kept?.startsWith(prefix) && !taken.has(kept) ? kept : `${prefix}${++state.next}`;
+    const id = kept?.startsWith(prefix) ? Number(kept.slice(prefix.length)) : 0;
+    const ref = kept && id > 0 && Number.isInteger(id) && id <= state.next && kept === `${prefix}${id}` && !taken.has(kept)
+      ? kept : `${prefix}${++state.next}`;
     taken.add(ref);
     el.setAttribute(refAttr, ref);
     const role = roleOf(el);

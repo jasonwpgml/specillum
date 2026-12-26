@@ -53,7 +53,8 @@ export const registerPageTools: Register = (server, session) => {
     },
     async ({ text: needle, gone, url, seconds, snapshot: s }) => {
       const p = await session.page();
-      const timeout = (seconds ?? 10) * 1000;
+      // Playwright interprets zero as an unlimited wait.
+      const timeout = Math.max(1, (seconds ?? 10) * 1000);
       if (needle) await p.getByText(needle).first().waitFor({ timeout });
       if (gone) await p.getByText(gone).first().waitFor({ state: "hidden", timeout });
       if (url) await p.waitForURL((u) => u.href.includes(url), { timeout, waitUntil: "commit" });

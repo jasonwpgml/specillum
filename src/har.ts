@@ -6,7 +6,19 @@ import { redactUrl, redactValue } from "./data.js";
 
 const MAX_ENTRIES = 5000;
 
-const nameValues = (headers: Record<string, string>) => Object.entries(redactValue(headers) as Record<string, string>).map(([name, value]) => ({ name, value }));
+const nameValues = (headers: Record<string, string>) =>
+  Object.entries(redactValue(headers) as Record<string, string>).map(([name, value]) => {
+    if (/^proxy-authorization$/i.test(name)) value = "[redacted]";
+    if (/^(referer|location|content-location)$/i.test(name)) {
+      // Location can be a relative reference. Preserve its original path.
+      const query = value.indexOf("?");
+      if (!URL.canParse(value) && query >= 0) {
+        const base = "https://example.invalid/";
+        value = value.slice(0, query) + redactUrl(base + value.slice(query)).slice(base.length);
+      } else value = redactUrl(value);
+    }
+    return { name, value };
+  });
 
 async function toEntry(req: Request, error?: string): Promise<unknown> {
   const res = await req.response().catch(() => null);

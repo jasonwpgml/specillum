@@ -36,6 +36,9 @@ function uploadFile(path: string): string {
 // Files the tools write stay in the agent's directory too, and never replace
 // anything: writing with "wx" also refuses a link left at the path.
 function newFile(path: string, extension: string): string {
+  if (process.platform === "win32" && /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(basename(path))) {
+    throw new Error("Reserved Windows device name: " + basename(path));
+  }
   if (extname(path).toLowerCase() !== extension) throw new Error(`The file name must end in ${extension}.`);
   const roots = [process.cwd()];
   let real: string;

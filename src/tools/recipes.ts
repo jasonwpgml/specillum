@@ -82,7 +82,7 @@ const runStep = async (session: Session, pd: Pod, recipe: Recipe, step: Step) =>
       break;
     case "type": {
       const loc = await findElement(session, p, step);
-      if ((await loc.getAttribute("type")) === "password") throw new Error("Recipes never type into password fields; ask the user to log in.");
+      if ((await loc.getAttribute("type"))?.toLowerCase() === "password") throw new Error("Recipes never type into password fields; ask the user to log in.");
       await loc.fill(step.text, { timeout: 10_000 });
       if (step.submit) await loc.press("Enter");
       break;
@@ -130,7 +130,8 @@ export const registerRecipeTools: Register = (server, session) => {
     },
     async ({ action, name, site, description, params, steps, values, snapshot: s }) => {
       if (action === "list") {
-        const all = listRecipes().filter((r) => !site || r.site === site || site.endsWith(`.${r.site}`));
+        const host = site?.toLowerCase();
+        const all = listRecipes().filter((r) => !host || r.site.toLowerCase() === host || host.endsWith(`.${r.site.toLowerCase()}`));
         return text(all.length ? all.map(describeRecipe).join("\n") : "No recipes saved yet.");
       }
       if (!name) throw new Error(`recipe ${action} needs a name.`);
@@ -149,12 +150,15 @@ export const registerRecipeTools: Register = (server, session) => {
       }
 
       const recipe = loadRecipe(name);
-      const missing = recipe.params.filter((p) => values?.[p] === undefined);
+      const missing = recipe.params.filter((p) => !values || !Object.hasOwn(values, p));
       if (missing.length) throw new Error(`recipe ${name} needs values for: ${missing.join(", ")}`);
       const pd = await session.getPod();
       for (const [i, step] of recipe.steps.entries()) {
         try {
           await runStep(session, pd, recipe, fillStep(step, values ?? {}));
+          if (i === recipe.steps.length - 1 && !onSite((await pd.page()).url(), recipe.site)) {
+            throw new Error(`The tab is not on the recipe's site ${recipe.site}.`);
+          }
         } catch (err) {
           const p = await pd.page();
           const state = await session.pages.snapshot(p).catch(() => `url: ${p.url()}`);
