@@ -9,7 +9,7 @@ export async function clickOn(loc: Locator, what: string, options: { button?: "l
   const { double, button } = options;
   await loc.click({ trial: true, button, timeout: 4000 }).catch(async () => {
     await loc.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
-    const blocker = await loc.evaluate(blockerInPage).catch(() => null);
+    const blocker = await loc.evaluate(blockerInPage, undefined, { timeout: 1000 }).catch(() => null);
     if (blocker) throw new Error(`Cannot click ${what}: it is covered by ${blocker}. Deal with that first, then click again.`);
   });
   if (double) await loc.dblclick({ button, timeout: 10_000 });

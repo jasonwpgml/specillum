@@ -67,7 +67,7 @@ export const registerPodTools: Register = (server, session) => {
         await p.bringToFront();
       }
       if (action === "close") {
-        const p = index === undefined ? await pd.page() : pd.select(index);
+        const p = index === undefined ? await pd.page() : pd.tab(index);
         await p.close();
       }
       if (pd.pages.length === 0) await pd.page();

@@ -35,8 +35,9 @@ const waitForText = async (p: Page, needle: string, seconds: number) => {
     for (const frame of p.frames()) {
       if (await frame.getByText(needle).first().isVisible().catch(() => false)) return;
     }
-    if (Date.now() > deadline) throw new Error(`Expected text did not appear within ${seconds}s: "${needle}".`);
-    await p.waitForTimeout(300);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`Expected text did not appear within ${seconds}s: "${needle}".`);
+    await p.waitForTimeout(Math.min(300, remaining));
   }
 };
 
@@ -150,6 +151,7 @@ export const registerRecipeTools: Register = (server, session) => {
       }
 
       const recipe = loadRecipe(name);
+      validateRecipe(recipe);
       const missing = recipe.params.filter((p) => !values || !Object.hasOwn(values, p));
       if (missing.length) throw new Error(`recipe ${name} needs values for: ${missing.join(", ")}`);
       const pd = await session.getPod();

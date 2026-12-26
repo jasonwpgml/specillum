@@ -82,8 +82,12 @@ export async function ensureStation(): Promise<void> {
   const lock = `${dir}.lock`;
   try {
     closeSync(openSync(lock, "wx"));
-  } catch {
-    if (Date.now() - statSync(lock).mtimeMs < 30_000) return waitUntilUp();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    const owner = statSync(lock, { throwIfNoEntry: false });
+    // Another launcher may have finished between open and stat.
+    if (!owner) return ensureStation();
+    if (Date.now() - owner.mtimeMs < 30_000) return waitUntilUp();
     // A stale lock from a launch that died; take it over.
   }
   try {

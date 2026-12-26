@@ -116,11 +116,10 @@ export const registerFileTools: Register = (server, session) => {
         const isInput = await loc.evaluate((el) => el instanceof HTMLInputElement && el.type === "file");
         if (isInput) await loc.setInputFiles(files, { timeout: 10_000 });
         else {
-          const chooser = p.waitForEvent("filechooser", { timeout: 5000 });
+          const chooser = p.waitForEvent("filechooser", { timeout: 5000 }).catch(() => null);
           await clickOn(loc, ref);
-          const opened = await chooser.catch(() => {
-            throw new Error(`Clicking ${ref} did not open a file picker.`);
-          });
+          const opened = await chooser;
+          if (!opened) throw new Error(`Clicking ${ref} did not open a file picker.`);
           await opened.setFiles(files, { timeout: 10_000 });
         }
         return session.after(`uploaded ${names} through ${ref}`, s);

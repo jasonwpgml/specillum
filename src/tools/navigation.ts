@@ -6,6 +6,8 @@ import type { Register } from "./index.js";
 // localhost:3000 looks like a URL with the scheme "localhost", and a local server
 // rarely speaks https.
 export function toUrl(input: string): string {
+  input = input.trim();
+  if (!input) throw new Error("URL cannot be empty.");
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/i.test(input)) return `http://${input}`;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(input) || /^(about|data|blob|javascript):/i.test(input)) return input;
   return `https://${input}`;

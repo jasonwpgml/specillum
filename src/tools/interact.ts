@@ -39,7 +39,8 @@ export const registerInteractTools: Register = (server, session) => {
       const { p, loc } = await session.locate(ref);
       if (append) {
         await loc.click({ timeout: 10_000 });
-        await p.keyboard.press("End");
+        // End alone stops at the current line in multiline editors.
+        await p.keyboard.press("Control+End");
         await p.keyboard.insertText(value);
       } else {
         await loc.fill(value, { timeout: 10_000 });

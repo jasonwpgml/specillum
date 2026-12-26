@@ -72,8 +72,13 @@ export function saveRecipe(recipe: Recipe): void {
   mkdirSync(recipesDir(), { recursive: true });
   // Written whole, so another pod never reads half a recipe.
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(recipe, null, 2));
-  renameSync(tmp, file);
+  try {
+    writeFileSync(tmp, JSON.stringify(recipe, null, 2));
+    renameSync(tmp, file);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* Preserve the save error. */ }
+    throw err;
+  }
 }
 
 export function loadRecipe(name: string): Recipe {

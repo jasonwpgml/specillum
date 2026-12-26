@@ -11,7 +11,10 @@ export async function runServer(): Promise<void> {
   registerTools(server, session);
 
   // Close the pod window when the agent disconnects, unless asked to keep it.
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     if (process.env.SPECILLUM_KEEP_POD !== "1") await session.close();
     process.exit(0);
   };

@@ -30,6 +30,7 @@ const [WIDTH, HEIGHT] = (process.env.SPECILLUM_WINDOW ?? "1280x900").split("x").
 export class Pod {
   readonly pages: Page[] = [];
   private active: Page | undefined;
+  private opening?: Promise<Page>;
 
   private constructor(
     readonly label: string,
@@ -55,10 +56,22 @@ export class Pod {
         : { url: "about:blank", newWindow: true, width: WIDTH, height: HEIGHT, focus: false };
     const waitForPage = new Promise<Page>((resolve, reject) => {
       let targetId = "";
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.context.off("page", onPage);
+        this.context.off("close", onClose);
+      };
+      const fail = (err: unknown) => {
+        cleanup();
+        reject(err);
+      };
+      const onClose = () => fail(new Error("Station closed while opening the pod window."));
+      const timer = setTimeout(() => fail(new Error("Timed out waiting for the pod window.")), 30_000);
+      this.context.on("close", onClose);
       const onPage = async (page: Page) => {
         if (!targetId) return;
         if ((await targetIdOf(this.context, page).catch(() => "")) === targetId) {
-          this.context.off("page", onPage);
+          cleanup();
           resolve(page);
         }
       };
@@ -67,10 +80,7 @@ export class Pod {
         targetId = r.targetId;
         // The page event may have fired before targetId was known.
         for (const page of this.context.pages()) void onPage(page);
-      }, (err) => {
-        this.context.off("page", onPage);
-        reject(err);
-      });
+      }).catch(fail);
     });
     const page = this.adopt(await waitForPage);
     await this.sessions.get(page);
@@ -226,9 +236,12 @@ export class Pod {
   }
 
   async page(): Promise<Page> {
-    if (!this.active || this.active.isClosed()) return this.openWindow();
-    await this.sessions.get(this.active);
-    return this.active;
+    if (!this.active || this.active.isClosed()) {
+      return this.opening ??= this.openWindow().finally(() => { this.opening = undefined; });
+    }
+    const page = this.active;
+    await this.sessions.get(page);
+    return page === this.active && !page.isClosed() ? page : this.page();
   }
 
   // Page.captureScreenshot waits for a frame that a minimized window never
@@ -252,16 +265,18 @@ export class Pod {
   // New tabs open from inside the pod's window so they stay in that window.
   // userGesture lets window.open past the popup blocker without disabling it.
   async newTab(url?: string): Promise<Page> {
-    const opener = this.active && !this.active.isClosed() ? this.active : undefined;
-    if (!opener) {
-      const page = await this.openWindow();
+    if (!this.opening && (!this.active || this.active.isClosed())) {
+      const page = await this.page();
       if (url) await page.goto(url);
       return page;
     }
+    const opener = await this.page();
     const session = (await this.sessions.get(opener)) ?? (await this.context.newCDPSession(opener));
-    const popup = opener.waitForEvent("popup", { timeout: 10_000 });
-    await session.send("Runtime.evaluate", { expression: "window.open('about:blank', '_blank')", userGesture: true });
-    const page = this.adopt(await popup);
+    const [popup] = await Promise.all([
+      opener.waitForEvent("popup", { timeout: 10_000 }),
+      session.send("Runtime.evaluate", { expression: "window.open('about:blank', '_blank')", userGesture: true }),
+    ]);
+    const page = this.adopt(popup);
     this.active = page;
     // The popup listener announced this tab as page-opened; the agent asked for it.
     const own = this.notes.findIndex((n) => n.startsWith("page opened a new tab"));
@@ -271,9 +286,14 @@ export class Pod {
     return page;
   }
 
-  select(index: number): Page {
+  tab(index: number): Page {
     const page = this.pages[index];
     if (!page) throw new Error(`No tab ${index} in this pod. Tabs: 0..${this.pages.length - 1}`);
+    return page;
+  }
+
+  select(index: number): Page {
+    const page = this.tab(index);
     this.active = page;
     return page;
   }
@@ -283,6 +303,7 @@ export class Pod {
   }
 
   async close(): Promise<void> {
+    await this.opening?.catch(() => {});
     await Promise.all([...this.pages].map((p) => p.close().catch(() => {})));
     await this.cdp.detach().catch(() => {});
   }

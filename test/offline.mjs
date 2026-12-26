@@ -274,3 +274,185 @@ test("station reports spawn errors immediately and releases the lock", async t =
     syncBuiltinESMExports();
   }
 });
+
+test("navigation trims pasted URLs before inferring a scheme", async () => {
+  const { toUrl } = await import("../dist/tools/navigation.js");
+  assert.equal(toUrl(" \thttps://example.test/a b\n"), "https://example.test/a b");
+  assert.equal(toUrl(" localhost:3000 "), "http://localhost:3000");
+  assert.throws(() => toUrl("  "), /url/i);
+});
+test("evaluate accepts an expression ending in a line comment", async () => {
+  const { registerDebugTools } = await import("../dist/tools/debug.js");
+  const evaluate = tool(registerDebugTools, "evaluate", { page: async () => ({ evaluate: code => runInNewContext(code) }) });
+  assert.equal((await evaluate({ expression: "6 * 7 // answer" })).content[0].text, "42");
+});
+test("append moves past the final line of a multiline editor", async () => {
+  const { registerInteractTools } = await import("../dist/tools/interact.js");
+  let value = "first\nlast", cursor = 1;
+  const keyboard = {
+    press(key) { cursor = key === "Control+End" ? value.length : value.indexOf("\n"); },
+    insertText(text) { value = value.slice(0, cursor) + text + value.slice(cursor); },
+  };
+  const type = tool(registerInteractTools, "type", {
+    locate: async () => ({ p: { keyboard }, loc: { click() {} } }), after() {},
+  });
+  await type({ ref: "e1", text: "!", append: true });
+  assert.equal(value, "first\nlast!");
+});
+test("click blocker lookup has a timeout if the target disappeared", async () => {
+  const { clickOn } = await import("../dist/actions.js");
+  let timeout;
+  await clickOn({
+    async click({ trial }) { if (trial) throw Error("gone"); },
+    async scrollIntoViewIfNeeded() {},
+    async evaluate(_, arg, options) { timeout = options?.timeout; throw Error("gone"); },
+  }, "e1");
+  assert.ok(timeout > 0 && timeout <= 4000);
+});
+test("recipe run validates steps from disk before accessing a pod", async t => {
+  writeFileSync(recipes(t), JSON.stringify({ ...demo, steps: [{ do: "click_at", x: 1, y: 2 }] }));
+  const run = tool(registerRecipeTools, "recipe", { getPod() { assert.fail("opened a pod"); } });
+  await assert.rejects(run({ action: "run", name: "demo" }), /must be followed by expect/);
+});
+test("failed recipe replacement leaves no temporary file", async t => {
+  const { mkdirSync, readdirSync } = await import("node:fs");
+  mkdirSync(recipes(t));
+  assert.throws(() => saveRecipe(demo));
+  assert.deepEqual(readdirSync(process.env.SPECILLUM_RECIPES), ["demo.json"]);
+});
+test("concurrent page calls share one window and retry after failure", async () => {
+  const pod = await Pod.launch({ contexts: () => [{}], newBrowserCDPSession: async () => ({}) }, "test", "visible");
+  let calls = 0;
+  pod.openWindow = async () => { if (++calls === 1) throw Error("failed"); return {}; };
+  await assert.rejects(pod.page(), /failed/);
+  const [a, b] = await Promise.all([pod.page(), pod.page()]);
+  assert.equal(calls, 2);
+  assert.equal(a, b);
+});
+test("context close rejects a pending window and removes listeners", async () => {
+  const context = Object.assign(new EventEmitter(), { pages: () => [] });
+  const cdp = { send: async () => ({ targetId: "gone" }) };
+  const pod = await Pod.launch({ contexts: () => [context], newBrowserCDPSession: async () => cdp }, "test", "visible");
+  const pending = pod.page();
+  context.emit("close");
+  await assert.rejects(Promise.race([pending, new Promise(resolve => setImmediate(resolve))]), /closed/);
+  assert.equal(context.listenerCount("page"), 0);
+  assert.equal(context.listenerCount("close"), 0);
+});
+
+test("closing a background tab preserves the active tab", async () => {
+  const { registerPodTools } = await import("../dist/tools/pod.js");
+  const pod = await Pod.launch({ contexts: () => [{}], newBrowserCDPSession: async () => ({}) }, "test", "visible");
+  for (let i = 0; i < 3; i++) {
+    const page = Object.assign(new EventEmitter(), { title: async () => String(i), url: () => "about:blank",
+      close: async () => page.emit("close") });
+    pod.context.newCDPSession = async () => { throw Error("unavailable"); };
+    pod.adopt(page);
+  }
+  const active = pod.select(0);
+  const tabs = tool(registerPodTools, "tabs", { getPod: async () => pod });
+  await tabs({ action: "close", index: 1 });
+  assert.equal(pod.pages[pod.activeIndex()], active);
+  await assert.rejects(tabs({ action: "close", index: 5 }), /No tab 5/);
+});
+test("page switches during initialization wait for the new tab's session", async () => {
+  const pod = await Pod.launch({ contexts: () => [{}], newBrowserCDPSession: async () => ({}) }, "test", "visible");
+  const first = { isClosed: () => false }, next = { isClosed: () => false };
+  pod.pages.push(first, next);
+  pod.select(0);
+  let ready = false;
+  pod.sessions.set(next, new Promise(resolve => setImmediate(() => { ready = true; resolve(); })));
+  const pending = pod.page();
+  pod.select(1);
+  assert.equal(await pending, next);
+  assert.ok(ready);
+});
+test("popup wait rejection is handled even if window.open fails", async () => {
+  const pod = await Pod.launch({ contexts: () => [{}], newBrowserCDPSession: async () => ({}) }, "test", "visible");
+  const opener = { isClosed: () => false, waitForEvent: () => Promise.reject(Error("popup canceled")) };
+  pod.pages.push(opener);
+  pod.select(0);
+  pod.sessions.set(opener, Promise.resolve({ send: async () => { throw Error("trigger failed"); } }));
+  await assert.rejects(pod.newTab(), /popup canceled|trigger failed/);
+  await new Promise(resolve => setImmediate(resolve));
+});
+test("failed upload click still handles the pending file chooser rejection", async () => {
+  const { registerFileTools } = await import("../dist/tools/files.js");
+  const loc = { evaluate: async () => false, click: async ({ trial }) => { if (!trial) throw Error("click failed"); } };
+  const p = { waitForEvent: async () => { throw Error("chooser canceled"); } };
+  const upload = tool(registerFileTools, "upload", { locate: async () => ({ p, loc }) });
+  await assert.rejects(upload({ ref: "e1", paths: ["package.json"] }), /click failed/);
+  await new Promise(resolve => setImmediate(resolve));
+});
+test("zero-second recipe expect checks once without sleeping", async t => {
+  recipes(t);
+  saveRecipe({ ...demo, steps: [{ do: "expect", text: "missing", seconds: 0 }] });
+  t.mock.method(Date, "now", () => 100);
+  const page = { url: () => "https://example.test/", frames: () => [], waitForTimeout() { throw Error("unexpected sleep"); } };
+  const run = tool(registerRecipeTools, "recipe", { getPod: async () => ({ page: async () => page }), pages: { snapshot: async () => "" } });
+  await assert.rejects(run({ action: "run", name: "demo" }), /within 0s/);
+});
+
+test("station rechecks readiness when a competing launch releases its lock before stat", async t => {
+  const { default: fs } = await import("node:fs");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { ensureStation } = await import("../dist/station.js");
+  const dir = recipes(t);
+  env(t, "SPECILLUM_PROFILE", dir);
+  let probes = 0;
+  t.mock.method(globalThis, "fetch", async () => ({ ok: ++probes > 1 }));
+  const open = t.mock.method(fs, "openSync", path => {
+    assert.equal(path, dir + ".lock");
+    throw Object.assign(Error("lock exists"), { code: "EEXIST" });
+  });
+  syncBuiltinESMExports();
+  try {
+    await ensureStation();
+    assert.equal(probes, 2);
+  } finally {
+    open.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+test("overlapping shutdown signals wait for a single session close", async t => {
+  const { runServer } = await import("../dist/server.js");
+  const { Session } = await import("../dist/session.js");
+  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  env(t, "SPECILLUM_KEEP_POD", "0");
+  t.mock.method(McpServer.prototype, "connect", async () => {});
+  const close = t.mock.method(Session.prototype, "close", async () => {});
+  const exit = t.mock.method(process, "exit", () => {});
+  const events = [[process.stdin, "close"], [process, "SIGINT"], [process, "SIGTERM"]];
+  const before = events.map(([target, key]) => target.listeners(key));
+  await runServer();
+  const added = events.map(([target, key], i) => target.listeners(key).filter(fn => !before[i].includes(fn)));
+  events.forEach(([target, key], i) => added[i].forEach(fn => target.off(key, fn)));
+  await Promise.all([added[0][0](), added[2][0]()]);
+  assert.equal(close.mock.callCount(), 1);
+  assert.equal(exit.mock.callCount(), 1);
+});
+
+test("pod shutdown closes a first window that is still opening", async () => {
+  const cdp = { detach: async () => {} };
+  const pod = await Pod.launch({ contexts: () => [{}], newBrowserCDPSession: async () => cdp }, "test", "visible");
+  let closed = false;
+  pod.openWindow = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    const page = { close: async () => { closed = true; } };
+    pod.pages.push(page);
+    return page;
+  };
+  await Promise.all([pod.newTab(), pod.close()]);
+  assert.ok(closed);
+});
+test("window target that never appears times out and releases listeners", async t => {
+  const context = Object.assign(new EventEmitter(), { pages: () => [] });
+  const cdp = { send: async () => ({ targetId: "missing" }) };
+  const pod = await Pod.launch({ contexts: () => [context], newBrowserCDPSession: async () => cdp }, "test", "visible");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = pod.page();
+  t.mock.timers.tick(30_000);
+  await assert.rejects(pending, /timed out/i);
+  assert.equal(context.listenerCount("page"), 0);
+  assert.equal(context.listenerCount("close"), 0);
+});

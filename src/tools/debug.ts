@@ -72,7 +72,7 @@ export const registerDebugTools: Register = (server, session) => {
     },
     async ({ expression }) => {
       const p = await session.page();
-      const result = await p.evaluate(`(async () => (${expression}))()`);
+      const result = await p.evaluate(`(async () => (${expression}\n))()`);
       return text(JSON.stringify(result, null, 2) ?? "undefined");
     },
   );
