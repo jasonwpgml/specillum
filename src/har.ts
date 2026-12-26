@@ -12,7 +12,9 @@ const nameValues = (headers: Record<string, string>) =>
     if (/^(referer|location|content-location)$/i.test(name)) {
       // Location can be a relative reference. Preserve its original path.
       const query = value.indexOf("?");
-      if (!URL.canParse(value) && query >= 0) {
+      if (value.startsWith("//") && URL.canParse("https:" + value)) {
+        value = redactUrl("https:" + value).slice("https:".length);
+      } else if (!URL.canParse(value) && query >= 0) {
         const base = "https://example.invalid/";
         value = value.slice(0, query) + redactUrl(base + value.slice(query)).slice(base.length);
       } else value = redactUrl(value);

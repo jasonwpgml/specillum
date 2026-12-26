@@ -153,7 +153,7 @@ export class Pod {
     page.on("popup", (popup) => {
       if (this.pages.includes(popup)) return;
       this.adopt(popup);
-      this.notes.push(`page opened a new tab [${this.pages.indexOf(popup)}]; it is now the active tab`);
+      this.notes.push(this.popupNote(popup));
     });
     page.on("close", () => {
       const i = this.pages.indexOf(page);
@@ -180,6 +180,9 @@ export class Pod {
 
   // Events the agent should hear about in the next tool result.
   readonly notes: string[] = [];
+  private popupNote(page: Page): string {
+    return `page opened a new tab [${this.pages.indexOf(page)}]; it is now the active tab`;
+  }
   nextDialog: { accept: boolean; promptText?: string } | undefined;
   private readonly pending = new Set<Promise<void>>();
 
@@ -271,15 +274,21 @@ export class Pod {
       return page;
     }
     const opener = await this.page();
-    const session = (await this.sessions.get(opener)) ?? (await this.context.newCDPSession(opener));
-    const [popup] = await Promise.all([
-      opener.waitForEvent("popup", { timeout: 10_000 }),
-      session.send("Runtime.evaluate", { expression: "window.open('about:blank', '_blank')", userGesture: true }),
-    ]);
+    const cached = await this.sessions.get(opener);
+    const session = cached ?? await this.context.newCDPSession(opener);
+    let popup: Page;
+    try {
+      [popup] = await Promise.all([
+        opener.waitForEvent("popup", { timeout: 10_000 }),
+        session.send("Runtime.evaluate", { expression: "window.open('about:blank', '_blank')", userGesture: true }),
+      ]);
+    } finally {
+      if (!cached) await session.detach().catch(() => {});
+    }
     const page = this.adopt(popup);
     this.active = page;
     // The popup listener announced this tab as page-opened; the agent asked for it.
-    const own = this.notes.findIndex((n) => n.startsWith("page opened a new tab"));
+    const own = this.notes.lastIndexOf(this.popupNote(page));
     if (own >= 0) this.notes.splice(own, 1);
     await this.sessions.get(page);
     if (url) await page.goto(url);

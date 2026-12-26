@@ -456,3 +456,45 @@ test("window target that never appears times out and releases listeners", async 
   assert.equal(context.listenerCount("page"), 0);
   assert.equal(context.listenerCount("close"), 0);
 });
+test("HAR masks credentials in network-path redirects", async () => {
+  const har = new HarRecorder("unused");
+  har.add({
+    method: () => "GET", url: () => "https://example.test/",
+    timing: () => ({ startTime: 0, responseStart: 0, responseEnd: 1 }),
+    allHeaders: async () => ({}), sizes: async () => ({}),
+    response: async () => ({
+      status: () => 302, statusText: () => "Found", headerValue: async () => null,
+      allHeaders: async () => ({ location: "//hidden:hidden@example.test/path?token=hidden" }),
+    }),
+  });
+  const { json, count } = await har.finish();
+  assert.equal(count, 1);
+  assert.equal(JSON.parse(json).log.entries[0].response.headers[0].value,
+    "//[redacted]:[redacted]@example.test/path?token=[redacted]");
+});
+
+test("failed popup trigger detaches the temporary CDP session", async () => {
+  let detached = 0;
+  const context = { newCDPSession: async () => ({
+    send: async () => { throw Error("trigger failed"); },
+    detach: async () => { detached++; },
+  }) };
+  const pod = await Pod.launch({ contexts: () => [context], newBrowserCDPSession: async () => ({}) }, "test", "visible");
+  pod.pages.push({ isClosed: () => false, waitForEvent: async () => new EventEmitter() });
+  pod.select(0);
+  await assert.rejects(pod.newTab(), /trigger failed/);
+  assert.equal(detached, 1);
+});
+
+test("requested tab preserves an earlier unsolicited popup notice", async () => {
+  const context = { newCDPSession: async () => { throw Error("unavailable"); } };
+  const pod = await Pod.launch({ contexts: () => [context], newBrowserCDPSession: async () => ({}) }, "test", "visible");
+  const opener = pod.adopt(Object.assign(new EventEmitter(), { isClosed: () => false }));
+  opener.emit("popup", new EventEmitter());
+  pod.select(0);
+  const popup = new EventEmitter();
+  opener.waitForEvent = async () => popup;
+  pod.sessions.set(opener, Promise.resolve({ send: async () => opener.emit("popup", popup) }));
+  await pod.newTab();
+  assert.deepEqual(pod.drainNotes(), ["page opened a new tab [1]; it is now the active tab"]);
+});
