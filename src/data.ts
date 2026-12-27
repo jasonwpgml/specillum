@@ -51,6 +51,17 @@ export function redactUrl(url: string): string {
       params.append(key, safe);
     }
     if (changed) u.search = params.toString();
+    // OAuth callbacks can return credentials as form fields in the fragment.
+    if (u.hash.includes("=")) {
+      const fields = u.hash.slice(1).split("&");
+      u.hash = fields.map((field) => {
+        const equals = field.indexOf("=");
+        if (equals < 0) return field;
+        const key = field.slice(0, equals);
+        const decoded = new URLSearchParams("k=" + key).get("k")!;
+        return isSecretKey(decoded) ? key + "=" + MASK : field;
+      }).join("&");
+    }
     return redactString(u.toString().replaceAll(encodeURIComponent(MASK), MASK));
   } catch {
     return redactString(url);

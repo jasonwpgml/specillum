@@ -31,6 +31,13 @@ function env(t, key, value) {
   t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
 }
 
+test("OAuth fragment credentials are masked without rewriting unrelated fields", () => {
+  assert.equal(
+    redactUrl("https://example.test/cb?ok=1#access_token=one&state=a%20b&id%5Ftoken=two&access_token=three"),
+    "https://example.test/cb?ok=1#access_token=[redacted]&state=a%20b&id%5Ftoken=[redacted]&access_token=[redacted]",
+  );
+});
+
 test("JSON media type uses the whole subtype and ignores parameters", () => {
   assert.ok(isJsonType("Application/problem+JSON; charset=UTF-8"));
   for (const type of ["text/jsonp", "application/json-seq", "text/plain; note=application/json"])
