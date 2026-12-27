@@ -91,19 +91,20 @@ export const isJsonType = (contentType: string) => /^[^\s/;]+\/(?:[^\s/;]+\+)?js
 // JSON-LD, framework state like __NEXT_DATA__, and other JSON script tags.
 export function embeddedDataInPage(): { kind: string; text: string }[] {
   const out: { kind: string; text: string }[] = [];
-  for (const el of document.querySelectorAll<HTMLScriptElement>('script[type="application/ld+json"], script[type="application/json"]')) {
+  for (const el of document.querySelectorAll<HTMLScriptElement>("script[type]")) {
+    const type = el.type.split(";", 1)[0]!.trim().toLowerCase();
+    if (type !== "application/ld+json" && type !== "application/json") continue;
     const name = el.id || el.getAttribute("data-target") || el.getAttribute("data-name") || "";
-    const kind = el.type === "application/ld+json" ? "json-ld" : name ? `script#${name}` : "script(application/json)";
+    const kind = type === "application/ld+json" ? "json-ld" : name ? `script#${name}` : "script(application/json)";
     if (el.textContent?.trim()) out.push({ kind, text: el.textContent });
   }
   const w = window as unknown as Record<string, unknown>;
   for (const key of ["__NUXT__", "__APOLLO_STATE__", "__INITIAL_STATE__", "__PRELOADED_STATE__"]) {
-    if (w[key] === undefined) continue;
     try {
       const text = JSON.stringify(w[key]);
       if (text !== undefined) out.push({ kind: `window.${key}`, text });
     } catch {
-      // Not serializable (cycles, functions); skip it.
+      // A getter threw or the state was not serializable.
     }
   }
   return out;

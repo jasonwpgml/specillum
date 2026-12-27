@@ -26,10 +26,12 @@ export class NetworkLog {
   private nextId = 1;
 
   async add(page: Page, req: Request): Promise<void> {
+    // Preserve requestfinished order even when reading headers or bodies races.
+    const id = this.nextId++;
     const res = await req.response().catch(() => null);
     if (!res) return;
     const contentType = (await res.headerValue("content-type").catch(() => null)) ?? "";
-    const entry: Captured = { id: this.nextId++, page, method: req.method(), url: req.url(), status: res.status(), contentType };
+    const entry: Captured = { id, page, method: req.method(), url: req.url(), status: res.status(), contentType };
     if (!isJsonType(contentType)) entry.skipped = "not JSON";
     else {
       const bytes = await res.body().catch(() => undefined);
@@ -47,11 +49,13 @@ export class NetworkLog {
         }
       }
     }
-    this.entries.push(entry);
+    let index = this.entries.length;
+    while (index > 0 && this.entries[index - 1]!.id > id) index--;
+    this.entries.splice(index, 0, entry);
     if (this.entries.length > MAX_CAPTURED) this.entries.shift();
     let total = this.entries.reduce((sum, c) => sum + (c.json !== undefined ? c.chars ?? 0 : 0), 0);
     for (const old of this.entries) {
-      if (total <= MAX_BODIES || old === entry) break;
+      if (total <= MAX_BODIES) break;
       if (old.json === undefined) continue;
       total -= old.chars ?? 0;
       old.json = undefined;

@@ -71,6 +71,36 @@ async function capture(bytes) {
   await log.add({}, { response: async () => res, method: () => "GET", url: () => "https://example.test" });
   return log.entries[0];
 }
+test("a late body cannot replace a newer response in network limit=1", async () => {
+  const network = new NetworkLog();
+  const page = {};
+  const request = (path, body) => ({
+    method: () => "GET", url: () => "https://example.test/" + path,
+    response: async () => ({ headerValue: async () => "application/json", status: () => 200, body }),
+  });
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const first = network.add(page, request("first", () => pending));
+  await network.add(page, request("second", async () => Buffer.from("2")));
+  release(Buffer.from("1"));
+  await first;
+  const list = tool(registerDataTools, "network", { getPod: async () => ({ network, pages: [page] }) });
+  assert.match((await list({ limit: 1 })).content[0].text, /second/);
+  assert.deepEqual(network.entries.map(c => c.json), [1, 2]);
+});
+test("a delayed oldest response cannot evict a newer one from a full log", async () => {
+  const log = new NetworkLog();
+  const res = { headerValue: async () => "text/plain", status: () => 200 };
+  const req = { response: async () => res, method: () => "GET", url: () => "https://example.test/" };
+  let release;
+  const first = log.add({}, { ...req, response: () => new Promise(resolve => { release = resolve; }) });
+  for (let i = 0; i < 150; i++) await log.add({}, req);
+  const retained = [...log.entries];
+  release(res);
+  await first;
+  assert.equal(log.entries.length, 150);
+  assert.deepEqual(log.entries, retained);
+});
 test("network JSON accepts UTF-8 BOM and CRLF", async () => {
   assert.deepEqual((await capture(Buffer.from('\uFEFF{\r\n"x":1}'))).json, { x: 1 });
 });
@@ -78,6 +108,22 @@ test("invalid UTF-8 is not silently changed into valid JSON", async () => {
   assert.equal((await capture(Buffer.from([34,255,34]))).skipped, "invalid JSON");
   assert.equal((await capture(Buffer.from("{"))).skipped, "invalid JSON");
   assert.equal((await capture(Buffer.from('"�"'))).json, "�");
+});
+test("a throwing framework getter does not hide later embedded data", () => {
+  const blocks = runInNewContext("(" + embeddedDataInPage + ")()", {
+    document: { querySelectorAll: () => [] },
+    window: { get __NUXT__() { throw Error("not ready"); }, __INITIAL_STATE__: 42 },
+  });
+  assert.equal(blocks[0].text, "42");
+});
+test("embedded script media types accept case and parameters but exclude JSONP", () => {
+  const scripts = ["Application/LD+JSON", "application/json; charset=utf-8", "application/jsonp"]
+    .map(type => ({ type, textContent: "42", getAttribute: () => null }));
+  const blocks = runInNewContext("(" + embeddedDataInPage + ")()", {
+    document: { querySelectorAll: () => scripts },
+    window: {},
+  });
+  assert.deepEqual(Array.from(blocks, b => b.kind), ["json-ld", "script(application/json)"]);
 });
 test("nonserializable window state is skipped", () => {
   const blocks = runInNewContext("(" + embeddedDataInPage + ")()", {
