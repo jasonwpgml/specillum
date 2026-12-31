@@ -169,10 +169,14 @@ export function blockerInPage(el: Element): string | null {
 // Page geometry is used so the labels also line up in a full-page capture.
 export function annotateInPage(args: { refAttr: string; on: boolean }): void {
   const ID = "__specillum-labels";
-  document.getElementById(ID)?.remove();
+  // A site may already own this ID. Keep the actual overlay across evaluations.
+  const key = Symbol.for(ID);
+  const doc = document as Document & { [key]?: HTMLElement };
+  doc[key]?.remove();
+  delete doc[key];
   if (!args.on) return;
   const layer = document.createElement("div");
-  layer.id = ID;
+  if (!document.getElementById(ID)) layer.id = ID;
   layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none";
   const walk = (root: Document | ShadowRoot) => {
     root.querySelectorAll(`[${args.refAttr}]`).forEach((el) => {
@@ -189,6 +193,7 @@ export function annotateInPage(args: { refAttr: string; on: boolean }): void {
   };
   walk(document);
   document.documentElement.append(layer);
+  doc[key] = layer;
 }
 
 export function readInPage(args: { selector?: string; maxChars: number }): string {

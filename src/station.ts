@@ -58,6 +58,7 @@ function findChrome(): string {
 async function isUp(): Promise<boolean> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) });
+    await res.body?.cancel().catch(() => {});
     return res.ok;
   } catch {
     return false;

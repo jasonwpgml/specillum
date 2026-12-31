@@ -39,7 +39,8 @@ function newFile(path: string, extension: string): string {
   if (process.platform === "win32" && /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(basename(path))) {
     throw new Error("Reserved Windows device name: " + basename(path));
   }
-  if (extname(path).toLowerCase() !== extension) throw new Error(`The file name must end in ${extension}.`);
+  if (path.endsWith("/") || path.endsWith(sep) || extname(path).toLowerCase() !== extension)
+    throw new Error(`The file name must end in ${extension}.`);
   const roots = [process.cwd()];
   let real: string;
   try {

@@ -11,12 +11,12 @@ const nameValues = (headers: Record<string, string>) =>
     if (/^proxy-authorization$/i.test(name)) value = "[redacted]";
     if (/^(referer|location|content-location)$/i.test(name)) {
       // Location can be a relative reference. Preserve its original path.
-      const query = value.indexOf("?");
+      const suffix = value.search(/[?#]/);
       if (value.startsWith("//") && URL.canParse("https:" + value)) {
         value = redactUrl("https:" + value).slice("https:".length);
-      } else if (!URL.canParse(value) && query >= 0) {
+      } else if (!URL.canParse(value) && suffix >= 0) {
         const base = "https://example.invalid/";
-        value = value.slice(0, query) + redactUrl(base + value.slice(query)).slice(base.length);
+        value = value.slice(0, suffix) + redactUrl(base + value.slice(suffix)).slice(base.length);
       } else value = redactUrl(value);
     }
     return { name, value };

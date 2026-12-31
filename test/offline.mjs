@@ -551,3 +551,109 @@ test("requested tab preserves an earlier unsolicited popup notice", async () => 
   await pod.newTab();
   assert.deepEqual(pod.drainNotes(), ["page opened a new tab [1]; it is now the active tab"]);
 });
+
+test("relative HAR redirects mask fragment credentials without a query", async () => {
+  const har = new HarRecorder("unused");
+  har.add({ method: () => "GET", url: () => "https://example.test/",
+    timing: () => ({ startTime: 0, responseStart: 1, responseEnd: 2 }),
+    allHeaders: async () => ({}), sizes: async () => ({}),
+    response: async () => ({ status: () => 302, statusText: () => "Found", headerValue: async () => null,
+      allHeaders: async () => ({ location: "../cb#access_token=hidden&state=ok" }) }),
+  });
+  const { json } = await har.finish();
+  assert.equal(JSON.parse(json).log.entries[0].response.headers[0].value, "../cb#access_token=[redacted]&state=ok");
+});
+
+test("fragment form values mask encoded bearer credentials", () => {
+  assert.equal(redactUrl("https://example.test/#note=Bearer%20abcdefghijklmnop&state=a%20b"),
+    "https://example.test/#note=[redacted]&state=a%20b");
+});
+
+test("Windows recipe names reject reserved devices before file access", { skip: process.platform !== "win32" }, async () => {
+  const { validateRecipe } = await import("../dist/recipes.js");
+  for (const name of ["con", "aux", "prn", "nul", "com1", "lpt9"])
+    assert.throws(() => validateRecipe({ ...demo, name }), /reserved/i);
+  validateRecipe({ ...demo, name: "console" });
+});
+
+function iframePage(box, dispose) {
+  const main = { evaluate: async () => ({ lines: [], items: [], hidden: 0 }) };
+  const sub = { frameElement: async () => ({ boundingBox: box, dispose }),
+    evaluate: async () => ({ lines: [], items: [], hidden: 0 }) };
+  return { mainFrame: () => main, frames: () => [main, sub] };
+}
+
+test("iframe handles are released even when boundingBox fails", async () => {
+  let disposed = 0;
+  await new PageView().read(iframePage(async () => { throw Error("detached"); }, async () => { disposed++; }), 5);
+  assert.equal(disposed, 1);
+});
+
+test("fast iframe reads cancel their timeout", async t => {
+  const timers = new Set();
+  const original = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (...args) => {
+    const timer = original(...args);
+    timers.add(timer);
+    return timer;
+  });
+  const clear = globalThis.clearTimeout;
+  t.mock.method(globalThis, "clearTimeout", timer => { timers.delete(timer); clear(timer); });
+  await new PageView().read(iframePage(async () => ({ width: 20, height: 20 }), async () => {}), 5);
+  assert.equal(timers.size, 0);
+});
+
+test("changes snapshot reports a changed hidden count", async () => {
+  const view = new PageView();
+  let hidden = 0;
+  const frame = { evaluate: async () => ({ lines: ["[e1] button"], items: [{}], hidden, doc: "same", meta: "title" }) };
+  const page = { mainFrame: () => frame };
+  await view.view(page, { maxElements: 1 });
+  hidden = 2;
+  assert.match(await view.view(page, { maxElements: 1, changes: true }), /2 more elements/);
+});
+
+test("console masks credentials that straddle the log length limit", async () => {
+  const { ConsoleLog } = await import("../dist/records.js");
+  const { registerDebugTools } = await import("../dist/tools/debug.js");
+  const log = new ConsoleLog();
+  const page = {};
+  log.add(page, "log", " ".repeat(480) + "Bearer abcdefghijklmnopqrst");
+  const read = tool(registerDebugTools, "console", { getPod: async () => ({ console: log, pages: [page] }) });
+  const result = await read({});
+  assert.match(result.content[0].text, /\[redacted\]/);
+  assert.doesNotMatch(result.content[0].text, /abcdef/);
+});
+
+test("station probes release unread response bodies", async t => {
+  const { ensureStation } = await import("../dist/station.js");
+  const response = new Response("synthetic version");
+  t.mock.method(globalThis, "fetch", async () => response);
+  await ensureStation();
+  assert.equal(response.bodyUsed, true);
+});
+
+test("PDF outputs reject directory paths before accessing the page", async t => {
+  const { registerFileTools } = await import("../dist/tools/files.js");
+  const pdf = tool(registerFileTools, "pdf", { page() { assert.fail("accessed page"); } });
+  const file = recipes(t) + ".pdf";
+  for (const suffix of process.platform === "win32" ? ["/", "\\"] : ["/"])
+    await assert.rejects(pdf({ path: file + suffix }), /file name/i);
+});
+
+test("screenshot cleanup removes only its own overlay on an ID collision", async () => {
+  const { annotateInPage } = await import("../dist/snapshot.js");
+  const original = { id: "__specillum-labels", remove() { nodes.delete(this); } };
+  const nodes = new Set([original]);
+  const document = {
+    getElementById: id => [...nodes].find(node => node.id === id) ?? null,
+    createElement: () => ({ style: {}, remove() { nodes.delete(this); } }),
+    querySelectorAll: () => [],
+    documentElement: { append: node => nodes.add(node) },
+  };
+  const annotate = runInNewContext("(" + annotateInPage.toString() + ")", { document });
+  annotate({ refAttr: "data-specillum-ref", on: true });
+  assert.equal(nodes.size, 2);
+  annotate({ refAttr: "data-specillum-ref", on: false });
+  assert.deepEqual([...nodes], [original]);
+});

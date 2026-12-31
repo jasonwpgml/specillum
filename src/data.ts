@@ -59,7 +59,10 @@ export function redactUrl(url: string): string {
         if (equals < 0) return field;
         const key = field.slice(0, equals);
         const decoded = new URLSearchParams("k=" + key).get("k")!;
-        return isSecretKey(decoded) ? key + "=" + MASK : field;
+        if (isSecretKey(decoded)) return key + "=" + MASK;
+        const value = new URLSearchParams("v=" + field.slice(equals + 1)).get("v")!;
+        const safe = redactString(value);
+        return safe === value ? field : key + "=" + encodeURIComponent(safe).replaceAll(encodeURIComponent(MASK), MASK);
       }).join("&");
     }
     return redactString(u.toString().replaceAll(encodeURIComponent(MASK), MASK));

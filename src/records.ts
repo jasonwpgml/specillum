@@ -1,7 +1,7 @@
 // What a pod's pages did, kept for the agent to ask about later. Only the pod's
 // own pages ever report here.
 import type { CDPSession, Page, Request } from "playwright-core";
-import { isJsonType } from "./data.js";
+import { isJsonType, redactString } from "./data.js";
 
 // A response one of the pod's pages received from a fetch or XHR. Only JSON
 // bodies are kept, parsed, and only up to MAX_BODY characters.
@@ -72,7 +72,8 @@ export class ConsoleLog {
   readonly entries: LogEntry[] = [];
 
   add(page: Page, level: string, text: string): void {
-    this.entries.push({ page, level, text: text.slice(0, MAX_LOG_CHARS) });
+    // Truncating first can leave a credential prefix too short to recognize.
+    this.entries.push({ page, level, text: redactString(text).slice(0, MAX_LOG_CHARS) });
     if (this.entries.length > MAX_LOGS) this.entries.shift();
   }
 }

@@ -49,6 +49,9 @@ const PLACEHOLDER = /\{([A-Za-z_]\w*)\}/g;
 const recipesDir = () => process.env.SPECILLUM_RECIPES ?? join(dirname(profileDir()), "recipes");
 const fileOf = (name: string) => {
   if (!NAME.test(name)) throw new Error(`Recipe name must match ${NAME}: ${name}`);
+  // Windows treats these as devices even with a .json extension.
+  if (process.platform === "win32" && /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name))
+    throw new Error(`Reserved Windows device name: ${name}`);
   return join(recipesDir(), `${name}.json`);
 };
 
