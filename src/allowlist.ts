@@ -1,6 +1,7 @@
 // With SPECILLUM_ALLOWED_DOMAINS set, a pod's tabs and iframes may only open
 // these sites and their subdomains. about:blank stays open, since every window
 // starts there; data:, file: and chrome: pages do not.
+import { domainToASCII } from "node:url";
 import type { Page } from "playwright-core";
 import { redactUrl } from "./data.js";
 
@@ -9,7 +10,8 @@ const ALLOWED = process.env.SPECILLUM_ALLOWED_DOMAINS?.split(",").map((d) => d.t
 export function onSite(url: string, site: string): boolean {
   try {
     const { protocol, hostname } = new URL(url);
-    site = site.toLowerCase();
+    // URL hostnames are lowercase punycode, so an international name is compared that way.
+    site = (/[^\x00-\x7f]/.test(site) && domainToASCII(site)) || site.toLowerCase();
     return (protocol === "https:" || protocol === "http:") && (hostname === site || hostname.endsWith(`.${site}`));
   } catch {
     return false;

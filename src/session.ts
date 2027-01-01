@@ -17,7 +17,8 @@ export class Session {
   private browser: Browser | undefined;
   private pod: Pod | undefined;
   private opening?: Promise<Pod>;
-  private readonly label = process.env.SPECILLUM_POD;
+  // An empty value means unset, so the pod still gets a label.
+  private readonly label = process.env.SPECILLUM_POD || undefined;
   private readonly mode = (process.env.SPECILLUM_POD_WINDOW ?? "visible") as PodWindow;
 
   constructor(private readonly server: McpServer) {

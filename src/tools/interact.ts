@@ -4,6 +4,11 @@ import { clickOn } from "../actions.js";
 import { snapshotFlag } from "../session.js";
 import type { Register } from "./index.js";
 
+// Moves the caret to the end of the whole text. End alone stops at the current
+// line in multiline editors, and macOS has its own shortcut: there Control+End
+// does nothing and End only scrolls.
+export const endOfTextKey = (platform: string = process.platform) => (platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+
 export const registerInteractTools: Register = (server, session) => {
   server.registerTool(
     "click",
@@ -39,8 +44,7 @@ export const registerInteractTools: Register = (server, session) => {
       const { p, loc } = await session.locate(ref);
       if (append) {
         await loc.click({ timeout: 10_000 });
-        // End alone stops at the current line in multiline editors.
-        await p.keyboard.press("Control+End");
+        await p.keyboard.press(endOfTextKey());
         await p.keyboard.insertText(value);
       } else {
         await loc.fill(value, { timeout: 10_000 });

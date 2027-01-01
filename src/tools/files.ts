@@ -16,7 +16,14 @@ const uploadRoots = () => [process.cwd(), ...(process.env.SPECILLUM_UPLOAD_DIRS?
 
 const insideRoots = (real: string, roots: string[]) =>
   roots.some((root) => {
-    const rel = relative(realpathSync(root), real);
+    let base: string;
+    try {
+      base = realpathSync(root);
+    } catch {
+      // A listed directory that is gone allows nothing, and must not stop the others.
+      return false;
+    }
+    const rel = relative(base, real);
     return rel && !rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel);
   });
 

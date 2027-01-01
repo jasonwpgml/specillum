@@ -6,7 +6,7 @@ import { clickOn } from "../actions.js";
 import { onSite } from "../allowlist.js";
 import { redactUrl } from "../data.js";
 import type { Pod } from "../pod.js";
-import { deleteRecipe, fillStep, listRecipes, loadRecipe, saveRecipe, stepSchema, validateRecipe, type Recipe, type Step } from "../recipes.js";
+import { deleteRecipe, fillStep, loadRecipe, saveRecipe, scanRecipes, stepSchema, validateRecipe, type Recipe, type Step } from "../recipes.js";
 import { snapshotFlag, text, type Session } from "../session.js";
 import type { Register } from "./index.js";
 
@@ -133,8 +133,10 @@ export const registerRecipeTools: Register = (server, session) => {
     async ({ action, name, site, description, params, steps, values, snapshot: s }) => {
       if (action === "list") {
         const host = site?.toLowerCase();
-        const all = listRecipes().filter((r) => !host || r.site.toLowerCase() === host || host.endsWith(`.${r.site.toLowerCase()}`));
-        return text(all.length ? all.map(describeRecipe).join("\n") : "No recipes saved yet.");
+        const { recipes, unreadable } = scanRecipes();
+        const all = recipes.filter((r) => !host || r.site.toLowerCase() === host || host.endsWith(`.${r.site.toLowerCase()}`));
+        const skipped = unreadable.length ? `\nnot readable as recipes (save again under the same name, or delete): ${unreadable.join("; ")}` : "";
+        return text((all.length ? all.map(describeRecipe).join("\n") : "No recipes saved yet.") + skipped);
       }
       if (!name) throw new Error(`recipe ${action} needs a name.`);
       if (action === "show") return text(JSON.stringify(loadRecipe(name), null, 2));

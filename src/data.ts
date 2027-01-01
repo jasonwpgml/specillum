@@ -37,8 +37,17 @@ export function redactValue(value: unknown, depth = 0): unknown {
   return out;
 }
 
+// A redirect target carried in a parameter (?next=https://…?token=…) has
+// parameters of its own. It is only rewritten when that masks something.
+function redactParam(value: string, depth: number): string {
+  const safe = redactString(value);
+  if (depth >= 3 || !/^https?:\/\//i.test(safe) || !URL.canParse(safe)) return safe;
+  const inner = redactUrl(safe, depth + 1);
+  return inner.includes(MASK) ? inner : safe;
+}
+
 // Query parameters can carry tokens too (?access_token=…).
-export function redactUrl(url: string): string {
+export function redactUrl(url: string, depth = 0): string {
   try {
     const u = new URL(url);
     if (u.password) u.password = MASK;
@@ -46,7 +55,7 @@ export function redactUrl(url: string): string {
     const params = new URLSearchParams();
     let changed = false;
     for (const [key, value] of u.searchParams) {
-      const safe = isSecretKey(key) ? MASK : redactString(value);
+      const safe = isSecretKey(key) ? MASK : redactParam(value, depth);
       changed ||= safe !== value;
       params.append(key, safe);
     }
@@ -61,7 +70,7 @@ export function redactUrl(url: string): string {
         const decoded = new URLSearchParams("k=" + key).get("k")!;
         if (isSecretKey(decoded)) return key + "=" + MASK;
         const value = new URLSearchParams("v=" + field.slice(equals + 1)).get("v")!;
-        const safe = redactString(value);
+        const safe = redactParam(value, depth);
         return safe === value ? field : key + "=" + encodeURIComponent(safe).replaceAll(encodeURIComponent(MASK), MASK);
       }).join("&");
     }

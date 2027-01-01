@@ -46,7 +46,8 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SITE = /^[a-z0-9.-]+$/;
 const PLACEHOLDER = /\{([A-Za-z_]\w*)\}/g;
 
-const recipesDir = () => process.env.SPECILLUM_RECIPES ?? join(dirname(profileDir()), "recipes");
+// An empty value means unset, as it does for SPECILLUM_PROFILE.
+const recipesDir = () => process.env.SPECILLUM_RECIPES || join(dirname(profileDir()), "recipes");
 const fileOf = (name: string) => {
   if (!NAME.test(name)) throw new Error(`Recipe name must match ${NAME}: ${name}`);
   // Windows treats these as devices even with a .json extension.
@@ -93,23 +94,55 @@ export function loadRecipe(name: string): Recipe {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     throw new Error(`No recipe named ${name}. Use recipe with action list.`);
   }
-  return recipeSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)));
+  // show, run and delete go by the file name, so a copied file is listed under its own.
+  return { ...recipeSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw))), name };
 }
 
-export function listRecipes(): Recipe[] {
+const reasonOf = (err: unknown) => {
+  if (err instanceof z.ZodError) {
+    const issue = err.issues[0];
+    return issue ? `${issue.path.join(".") || "recipe"}: ${issue.message}` : "not a recipe";
+  }
+  return String((err as Error)?.message ?? err).split(/\r?\n/, 1)[0]!.slice(0, 160);
+};
+
+// One damaged or stray file must not hide every other recipe, so files that
+// cannot be read as recipes are reported beside the ones that can.
+export function scanRecipes(): { recipes: Recipe[]; unreadable: string[] } {
   let files: string[];
   try {
     files = readdirSync(recipesDir());
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    return [];
+    return { recipes: [], unreadable: [] };
   }
-  return files.filter((f) => f.endsWith(".json")).map((f) => loadRecipe(f.slice(0, -5)));
+  const recipes: Recipe[] = [];
+  const unreadable: string[] = [];
+  for (const f of files.filter((f) => f.endsWith(".json"))) {
+    const name = f.slice(0, -5);
+    if (!NAME.test(name)) {
+      unreadable.push(`${f} (not a recipe name)`);
+      continue;
+    }
+    try {
+      recipes.push(loadRecipe(name));
+    } catch (err) {
+      unreadable.push(`${f} (${reasonOf(err)})`);
+    }
+  }
+  return { recipes, unreadable };
 }
 
+export const listRecipes = (): Recipe[] => scanRecipes().recipes;
+
+// The file is not read first, so a damaged recipe can still be removed.
 export function deleteRecipe(name: string): void {
-  loadRecipe(name);
-  rmSync(fileOf(name));
+  try {
+    rmSync(fileOf(name));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    throw new Error(`No recipe named ${name}. Use recipe with action list.`);
+  }
 }
 
 // One pass over each string, so a value containing {other} is not expanded again.

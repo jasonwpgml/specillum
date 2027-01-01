@@ -21,6 +21,26 @@ const MAX_BODY = 2_000_000;
 // Bodies stay parsed in memory, so the oldest give theirs up past this total.
 const MAX_BODIES = 16_000_000;
 
+// UTF-8 first, as fetch reads JSON. An XHR reads text in the charset the server
+// declares, which older sites still use (EUC-KR, Shift_JIS), so a body that is
+// not UTF-8 is read that way instead of being called invalid.
+function decodeBody(bytes: Uint8Array, contentType: string): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (err) {
+    const charset = /;\s*charset\s*=\s*"?([^\s;"]+)/i.exec(contentType)?.[1];
+    if (!charset || /^utf-?8$/i.test(charset)) throw err;
+    let declared: TextDecoder;
+    try {
+      declared = new TextDecoder(charset, { fatal: true });
+    } catch {
+      // An unknown charset name.
+      throw err;
+    }
+    return declared.decode(bytes);
+  }
+}
+
 export class NetworkLog {
   readonly entries: Captured[] = [];
   private nextId = 1;
@@ -38,7 +58,7 @@ export class NetworkLog {
       if (bytes === undefined) entry.skipped = "body unavailable";
       else {
         try {
-          const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          const body = decodeBody(bytes, contentType);
           if (body.length > MAX_BODY) entry.skipped = `too large (${body.length} chars)`;
           else {
             entry.json = JSON.parse(body);

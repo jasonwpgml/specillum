@@ -18,6 +18,8 @@ export class PageView {
   private readonly seen = new WeakMap<Page, { doc: string; maxElements: number; hidden: number; meta: string; frames: string; lines: Map<string, string> }>();
 
   async locate(p: Page, ref: string): Promise<Locator> {
+    // The snapshot prints refs as [e12], so that form is taken as well as e12.
+    ref = ref.trim().replace(/^\[\s*([^\[\]]*?)\s*\]$/, "$1");
     const m = /^(?:f([1-9]\d*))?e[1-9]\d*$/.exec(ref);
     if (!m) throw new Error(`Invalid ref ${ref}. Call snapshot again.`);
     const index = Number(m[1] ?? 0);

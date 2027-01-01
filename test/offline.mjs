@@ -2,8 +2,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { isJsonType, pick, redactUrl, redactValue, embeddedDataInPage } from "../dist/data.js";
 import { NetworkLog } from "../dist/records.js";
@@ -343,7 +344,7 @@ test("append moves past the final line of a multiline editor", async () => {
   const { registerInteractTools } = await import("../dist/tools/interact.js");
   let value = "first\nlast", cursor = 1;
   const keyboard = {
-    press(key) { cursor = key === "Control+End" ? value.length : value.indexOf("\n"); },
+    press(key) { cursor = key === "Control+End" || key === "Meta+ArrowDown" ? value.length : value.indexOf("\n"); },
     insertText(text) { value = value.slice(0, cursor) + text + value.slice(cursor); },
   };
   const type = tool(registerInteractTools, "type", {
@@ -754,4 +755,134 @@ test("invalid window dimensions fail before allocating a CDP session", async t =
     const { Pod } = await import("../dist/pod.js?size=" + size);
     await assert.rejects(Pod.launch(browser, "demo", "visible"), /SPECILLUM_WINDOW/);
   }
+});
+
+test("an empty SPECILLUM_RECIPES means the default directory, not the working directory", t => {
+  const dir = mkdtempSync(join(process.cwd(), ".offline-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  env(t, "SPECILLUM_PROFILE", join(dir, "profile"));
+  env(t, "SPECILLUM_RECIPES", "");
+  saveRecipe(demo);
+  assert.ok(existsSync(join(dir, "recipes", "demo.json")));
+  assert.deepEqual(listRecipes().map(r => r.name), ["demo"]);
+});
+test("recipe list survives a damaged or stray file and names it", async t => {
+  const dir = join(recipes(t), "..");
+  saveRecipe(demo);
+  writeFileSync(join(dir, "broken.json"), "{not json");
+  writeFileSync(join(dir, "shape.json"), JSON.stringify({ name: "shape" }));
+  writeFileSync(join(dir, "Notes Copy.json"), "{}");
+  mkdirSync(join(dir, "folder.json"));
+  assert.deepEqual(listRecipes().map(r => r.name), ["demo"]);
+  const out = (await tool(registerRecipeTools, "recipe", {})({ action: "list" })).content[0].text;
+  assert.match(out, /^demo on example\.test, 1 steps$/m);
+  for (const name of ["broken.json", "shape.json", "folder.json"]) assert.ok(out.includes(name), name);
+  assert.match(out, /Notes Copy\.json \(not a recipe name\)/);
+  const none = (await tool(registerRecipeTools, "recipe", {})({ action: "list", site: "other.test" })).content[0].text;
+  assert.match(none, /^No recipes saved yet\./);
+});
+test("a copied recipe file is listed under the name that runs it", t => {
+  writeFileSync(join(recipes(t), "..", "copy.json"), JSON.stringify(demo));
+  assert.deepEqual(listRecipes().map(r => r.name), ["copy"]);
+  assert.deepEqual(loadRecipe("copy"), { ...demo, name: "copy" });
+});
+test("a damaged recipe can still be deleted, and a missing one is named", async t => {
+  const file = recipes(t);
+  writeFileSync(file, "{not json");
+  const recipe = tool(registerRecipeTools, "recipe", {});
+  assert.match((await recipe({ action: "delete", name: "demo" })).content[0].text, /deleted recipe demo/);
+  assert.ok(!existsSync(file));
+  await assert.rejects(recipe({ action: "delete", name: "demo" }), /No recipe named demo/);
+});
+test("a missing SPECILLUM_UPLOAD_DIRS entry does not block the other directories", async t => {
+  const { registerFileTools } = await import("../dist/tools/files.js");
+  // Outside the working directory, so only the listed directories can allow it.
+  const dir = mkdtempSync(join(tmpdir(), "specillum-offline-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "a.txt");
+  writeFileSync(file, "x");
+  env(t, "SPECILLUM_UPLOAD_DIRS", [join(dir, "gone"), dir].join(delimiter));
+  let sent;
+  const input = { setInputFiles: async files => { sent = files; } };
+  const frame = { locator: () => ({ count: async () => 1, nth: () => input }) };
+  const upload = tool(registerFileTools, "upload", { page: async () => ({ frames: () => [frame] }), after: async note => note });
+  assert.equal(await upload({ paths: [file] }), "uploaded a.txt");
+  assert.deepEqual(sent, [realpathSync(file)]);
+  process.env.SPECILLUM_UPLOAD_DIRS = join(dir, "gone");
+  await assert.rejects(upload({ paths: [file] }), /outside the directories uploads may come from/);
+});
+test("an empty SPECILLUM_POD still labels the pod after its client", async t => {
+  env(t, "SPECILLUM_POD", "");
+  const { Session } = await import("../dist/session.js");
+  const { chromium } = await import("playwright-core");
+  t.mock.method(globalThis, "fetch", async () => ({ ok: true }));
+  t.mock.method(chromium, "connectOverCDP", async () => ({
+    on() {}, contexts: () => [new EventEmitter()], newBrowserCDPSession: async () => ({}), isConnected: () => true,
+  }));
+  const session = new Session({ server: { getClientVersion: () => ({ name: "claude" }) } });
+  assert.match((await session.getPod()).label, /^claude-/);
+});
+test("network JSON in a declared legacy charset is read, and UTF-8 still comes first", async () => {
+  const as = async (bytes, contentType) => {
+    const log = new NetworkLog();
+    const res = { headerValue: async () => contentType, status: () => 200, body: async () => bytes };
+    await log.add({}, { response: async () => res, method: () => "GET", url: () => "https://example.test" });
+    return log.entries[0];
+  };
+  // {"k":"한글"} in EUC-KR.
+  const eucKr = Buffer.from([0x7b, 0x22, 0x6b, 0x22, 0x3a, 0x22, 0xc7, 0xd1, 0xb1, 0xdb, 0x22, 0x7d]);
+  assert.deepEqual((await as(eucKr, 'application/json; Charset="EUC-KR"')).json, { k: "한글" });
+  assert.deepEqual((await as(eucKr, "application/json;charset=euc-kr; x=1")).json, { k: "한글" });
+  for (const type of ["application/json", "application/json; charset=utf-8", "application/json; charset=no-such-charset"])
+    assert.equal((await as(eucKr, type)).skipped, "invalid JSON", type);
+  // A UTF-8 body with a wrong label is what fetch would still read correctly.
+  assert.deepEqual((await as(Buffer.from('{"k":"한글"}'), "application/json; charset=iso-8859-1")).json, { k: "한글" });
+});
+test("a redirect URL carried in a parameter has its own credentials masked", () => {
+  assert.equal(
+    redactUrl("https://a.test/login?next=https%3A%2F%2Fb.test%2Fcb%3Faccess_token%3Dabc123%26x%3D1&y=2"),
+    "https://a.test/login?next=https%3A%2F%2Fb.test%2Fcb%3Faccess_token%3D[redacted]%26x%3D1&y=2",
+  );
+  const fragment = redactUrl("https://a.test/#next=https%3A%2F%2Fb.test%2Fcb%3Ftoken%3Dabc123&state=a%20b");
+  assert.doesNotMatch(fragment, /abc123/);
+  assert.match(fragment, /^https:\/\/a\.test\/#next=https.*token%3D\[redacted\]&state=a%20b$/);
+  // A target with nothing to mask is left exactly as it was sent.
+  const plain = "https://a.test/login?next=https%3A%2F%2Fb.test&y=a%20b#next=https%3A%2F%2Fb.test";
+  assert.equal(redactUrl(plain), plain);
+  // Nesting is followed only so far, and never loops.
+  let deep = "https://z.test/?token=abc123";
+  for (let i = 0; i < 6; i++) deep = "https://a.test/?next=" + encodeURIComponent(deep);
+  assert.equal(typeof redactUrl(deep), "string");
+});
+test("a ref is accepted in the bracketed form the snapshot prints", async () => {
+  const selectors = [];
+  const frame = {
+    isDetached: () => false, page: () => page,
+    locator: selector => { selectors.push(selector); return { count: async () => 1, first: () => "found" }; },
+  };
+  const page = { mainFrame: () => frame };
+  const view = new PageView();
+  for (const ref of ["[e12]", " e12\n", "[ e12 ]"]) assert.equal(await view.locate(page, ref), "found", ref);
+  assert.deepEqual(selectors, Array(3).fill('[data-specillum-ref="e12"]'));
+  for (const ref of ["[e12", "[]", "[[e12]]", "e12]", ""]) await assert.rejects(view.locate(page, ref), /invalid ref/i, ref);
+  assert.equal(selectors.length, 3);
+});
+test("an international site name matches its punycode hostname", () => {
+  assert.ok(onSite("https://한국.kr/path", "한국.kr"));
+  assert.ok(onSite("https://www.xn--3e0b707e.kr/", "한국.KR"));
+  assert.ok(!onSite("https://example.test/", "한국.kr"));
+  assert.ok(!onSite("https://xn--3e0b707e.kr.example.test/", "한국.kr"));
+  assert.ok(onSite("https://a.example.test", "Example.Test"));
+});
+test("append uses the end-of-text shortcut of the platform", async () => {
+  const { endOfTextKey } = await import("../dist/tools/interact.js");
+  assert.equal(endOfTextKey("darwin"), "Meta+ArrowDown");
+  assert.equal(endOfTextKey("win32"), "Control+End");
+  assert.equal(endOfTextKey("linux"), "Control+End");
+  const pressed = [];
+  const type = tool((await import("../dist/tools/interact.js")).registerInteractTools, "type", {
+    locate: async () => ({ p: { keyboard: { press: key => pressed.push(key), insertText() {} } }, loc: { click() {} } }), after() {},
+  });
+  await type({ ref: "e1", text: "!", append: true });
+  assert.deepEqual(pressed, [endOfTextKey()]);
 });
