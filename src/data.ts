@@ -85,6 +85,7 @@ export function pick(value: unknown, path?: string): unknown {
 
 // One-line hint of what a JSON value holds, for listings.
 export function outline(value: unknown): string {
+  if (value === null) return "null";
   if (Array.isArray(value)) return `array(${value.length})`;
   if (value && typeof value === "object") {
     const keys = Object.keys(value);

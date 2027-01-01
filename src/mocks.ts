@@ -31,13 +31,14 @@ export class MockList {
 
   async add(mock: Mock, pages: Page[]): Promise<void> {
     this.entries.push(mock);
-    try {
-      await Promise.all(pages.map((p) => this.attach(p)));
-    } catch (err) {
+    // Finish pending registrations before removing routes during rollback.
+    const results = await Promise.allSettled(pages.map((p) => this.attach(p)));
+    const failure = results.find((r) => r.status === "rejected");
+    if (failure) {
       const index = this.entries.lastIndexOf(mock);
       if (index >= 0) this.entries.splice(index, 1);
       if (!this.entries.length) await this.clear(pages);
-      throw err;
+      throw failure.reason;
     }
   }
 

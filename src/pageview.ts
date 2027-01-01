@@ -15,7 +15,7 @@ export class PageView {
   private readonly lastRefs = new WeakMap<Frame, number>();
   // What the agent last saw of each tab, to answer "what changed?". Snapshots a
   // recipe takes for itself do not count, since the agent never saw them.
-  private readonly seen = new WeakMap<Page, { doc: string; maxElements: number; hidden: number; meta: string; lines: Map<string, string> }>();
+  private readonly seen = new WeakMap<Page, { doc: string; maxElements: number; hidden: number; meta: string; frames: string; lines: Map<string, string> }>();
 
   async locate(p: Page, ref: string): Promise<Locator> {
     const m = /^(?:f([1-9]\d*))?e[1-9]\d*$/.exec(ref);
@@ -100,9 +100,10 @@ export class PageView {
       return ref ? [[ref, l]] : [];
     }));
     const before = this.seen.get(p);
-    this.seen.set(p, { doc: s.doc, maxElements, hidden: s.hidden, meta: s.meta, lines });
+    const frames = s.lines.filter((line) => line.startsWith("-- iframe ")).join("\n");
+    this.seen.set(p, { doc: s.doc, maxElements, hidden: s.hidden, meta: s.meta, frames, lines });
     const full = this.full(s);
-    if (!opts.changes || !before || before.doc !== s.doc || before.maxElements !== maxElements || before.hidden !== s.hidden) return full;
+    if (!opts.changes || !before || before.doc !== s.doc || before.maxElements !== maxElements || before.hidden !== s.hidden || before.frames !== frames) return full;
     const diff = [
       ...[...lines].filter(([ref]) => !before.lines.has(ref)).map(([, l]) => `+ ${l}`),
       ...[...lines].filter(([ref, l]) => before.lines.has(ref) && before.lines.get(ref) !== l).map(([, l]) => `~ ${l}`),

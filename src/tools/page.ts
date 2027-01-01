@@ -55,8 +55,8 @@ export const registerPageTools: Register = (server, session) => {
       const p = await session.page();
       // Playwright interprets zero as an unlimited wait.
       const timeout = Math.max(1, (seconds ?? 10) * 1000);
-      if (needle) await p.getByText(needle).first().waitFor({ timeout });
-      if (gone) await p.getByText(gone).first().waitFor({ state: "hidden", timeout });
+      if (needle) await p.getByText(needle).filter({ visible: true }).first().waitFor({ timeout });
+      if (gone) await p.getByText(gone).filter({ visible: true }).first().waitFor({ state: "hidden", timeout });
       if (url) await p.waitForURL((u) => u.href.includes(url), { timeout, waitUntil: "commit" });
       const waited = [needle && `found "${needle}"`, gone && `"${gone}" is gone`, url && `url contains "${url}"`].filter(Boolean).join(", ");
       if (!waited) await p.waitForTimeout((seconds ?? 1) * 1000);

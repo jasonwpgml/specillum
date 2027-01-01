@@ -25,7 +25,8 @@ export type PodWindow = "visible" | "minimized";
 
 // Without an explicit size Chrome opens a narrow window and many sites switch
 // to their mobile layout.
-const [WIDTH, HEIGHT] = (process.env.SPECILLUM_WINDOW ?? "1280x900").split("x").map(Number);
+const dimensions = (process.env.SPECILLUM_WINDOW ?? "1280x900").split("x").map(Number);
+const [WIDTH, HEIGHT] = dimensions;
 
 export class Pod {
   readonly pages: Page[] = [];
@@ -42,6 +43,8 @@ export class Pod {
   }
 
   static async launch(browser: Browser, label: string, mode: PodWindow): Promise<Pod> {
+    if (dimensions.length !== 2 || dimensions.some((n) => !Number.isSafeInteger(n) || n <= 0))
+      throw new Error("SPECILLUM_WINDOW must contain a positive integer width and height, e.g. 1280x900.");
     const context = browser.contexts()[0];
     if (!context) throw new Error("Station has no default browser context.");
     return new Pod(label, mode, context, await browser.newBrowserCDPSession());

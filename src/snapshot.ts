@@ -154,6 +154,7 @@ export function blockerInPage(el: Element): string | null {
   const y = r.top + r.height / 2;
   let top = document.elementFromPoint(x, y);
   while (top?.shadowRoot) {
+    if (top === el || el.contains(top)) return null;
     const inner = top.shadowRoot.elementFromPoint(x, y);
     if (!inner || inner === top) break;
     top = inner;

@@ -33,7 +33,7 @@ const waitForText = async (p: Page, needle: string, seconds: number) => {
   const deadline = Date.now() + seconds * 1000;
   while (true) {
     for (const frame of p.frames()) {
-      if (await frame.getByText(needle).first().isVisible().catch(() => false)) return;
+      if (await frame.getByText(needle).filter({ visible: true }).first().isVisible().catch(() => false)) return;
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error(`Expected text did not appear within ${seconds}s: "${needle}".`);
@@ -60,7 +60,8 @@ const clickAt = async (p: Page, x: number, y: number) => {
     await p.mouse.click(x, y);
     // A click that navigates destroys the page it would be read from.
     const pressed = await p.evaluate((flag) => (window as unknown as Record<string, boolean>)[flag], FLAG).catch(() => true);
-    if (overFrame || pressed) return;
+    // A replacement document has no flag. Only an explicit false warrants a retry.
+    if (overFrame || pressed !== false) return;
     await p.waitForTimeout(300);
   }
   throw new Error(`The page never received the click at ${x},${y}.`);

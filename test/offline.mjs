@@ -657,3 +657,101 @@ test("screenshot cleanup removes only its own overlay on an ID collision", async
   annotate({ refAttr: "data-specillum-ref", on: false });
   assert.deepEqual([...nodes], [original]);
 });
+
+test("a shadow host is not blocked by its own internal control", async () => {
+  const { blockerInPage } = await import("../dist/snapshot.js");
+  const inner = { tagName: "BUTTON" };
+  const host = {
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
+    contains: () => false, shadowRoot: { elementFromPoint: () => inner },
+  };
+  const blocker = runInNewContext("(" + blockerInPage.toString() + ")", { document: { elementFromPoint: () => host } });
+  assert.equal(blocker(host), null);
+});
+
+test("page_data lists JSON null distinctly from an object", async () => {
+  const page = { evaluate: async () => [{ kind: "script", text: "null" }] };
+  const list = tool(registerDataTools, "page_data", { page: async () => page });
+  assert.match((await list({})).content[0].text, /4 chars null$/);
+});
+
+// The first copy is hidden, the second is visible.
+function duplicateText() {
+  const matches = visible => ({
+    filter: opts => matches(opts.visible),
+    first: () => ({
+      isVisible: async () => visible,
+      waitFor: async ({ state = "visible" }) => {
+        if (visible !== (state === "visible")) throw Error("timeout");
+      },
+    }),
+  });
+  return matches(false);
+}
+
+test("wait considers visible duplicates for both text and gone", async () => {
+  const wait = tool(registerPageTools, "wait", { page: async () => ({ getByText: duplicateText }), after() {} });
+  await assert.rejects(wait({ gone: "Loading" }), /timeout/);
+  await wait({ text: "Loading" });
+});
+
+test("recipe expect finds visible text after a hidden copy in a frame", async t => {
+  recipes(t);
+  saveRecipe({ ...demo, steps: [{ do: "expect", text: "Ready", seconds: 0 }] });
+  const page = { url: () => "https://example.test/", frames: () => [{ getByText: duplicateText }] };
+  const run = tool(registerRecipeTools, "recipe", { getPod: async () => ({ page: async () => page }), pages: { snapshot: async () => "" }, after() {} });
+  await run({ action: "run", name: "demo" });
+});
+
+test("click_at never repeats a click after navigation replaces the document", async t => {
+  recipes(t);
+  const viewport = { width: 800, height: 600 };
+  saveRecipe({ ...demo, viewport, steps: [{ do: "click_at", x: 1, y: 2 }, { do: "expect", text: "Done" }] });
+  let clicks = 0;
+  let context = { window: {}, innerWidth: 800, innerHeight: 600, document: { elementFromPoint: () => null }, addEventListener() {} };
+  const page = {
+    url: () => "https://example.test/",
+    evaluate: async (fn, arg) => runInNewContext("(" + fn.toString() + ")", context)(arg),
+    mouse: { click: async () => { clicks++; context = { ...context, window: {} }; } },
+    waitForTimeout: async () => {},
+    frames: () => [{ getByText: () => ({ filter() { return this; }, first() { return this; }, isVisible: async () => true }) }],
+  };
+  const run = tool(registerRecipeTools, "recipe", { getPod: async () => ({ page: async () => page, settle() {} }), pages: { snapshot: async () => "" }, after() {} });
+  await run({ action: "run", name: "demo" });
+  assert.equal(clicks, 1);
+});
+
+test("failed mock add rolls back a slower successful route registration", async () => {
+  const mocks = new MockList();
+  let attached = false;
+  const slow = {
+    route: async () => { await new Promise(resolve => setImmediate(resolve)); attached = true; },
+    unroute: async () => { attached = false; },
+  };
+  await assert.rejects(mocks.add({ match: "demo" }, [slow, { route: async () => { throw Error("closed"); } }]), /closed/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attached, false);
+});
+
+test("changes snapshot notices an iframe URL change with identical controls", async () => {
+  const view = new PageView();
+  const page = iframePage(async () => ({ width: 20, height: 20 }), async () => {});
+  const sub = page.frames()[1];
+  let url = "https://example.test/first";
+  sub.url = () => url;
+  sub.evaluate = async () => ({ lines: ["[f1e1] button"], items: [{}], hidden: 0 });
+  await view.view(page);
+  url = "https://example.test/second";
+  assert.match(await view.view(page, { changes: true }), /iframe f1: https:\/\/example\.test\/second/);
+  assert.match(await view.view(page, { changes: true }), /unchanged/);
+});
+
+test("invalid window dimensions fail before allocating a CDP session", async t => {
+  const browser = { contexts: () => [{}], newBrowserCDPSession: async () => { throw Error("unexpected CDP"); } };
+  env(t, "SPECILLUM_WINDOW", "1280x900");
+  for (const size of ["800", "800x", "800x600x1", "0x600", "-1x600", "800x1.5", "NaNx600"]) {
+    process.env.SPECILLUM_WINDOW = size;
+    const { Pod } = await import("../dist/pod.js?size=" + size);
+    await assert.rejects(Pod.launch(browser, "demo", "visible"), /SPECILLUM_WINDOW/);
+  }
+});
